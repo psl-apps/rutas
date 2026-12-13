@@ -36,6 +36,7 @@ textarea{height:70px;font-size:12px}
 .bar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:#1d1f1a;margin:8px 0 4px}.bar span{display:block;height:100%}
 #prog{font-size:13px;color:var(--mut)}
 .pad{display:grid;grid-template-columns:repeat(3,48px);gap:4px;margin:6px 0}.pad button{padding:0;font-size:18px}
+.ck i{display:block;width:14px;height:14px;border-radius:50%;border:2px solid #111;box-shadow:0 0 0 1px rgba(255,255,255,.6)}
 .v{background:#fff;border:3px solid var(--acc);border-radius:50%}.v0{border-color:var(--ok)}.vN{border-color:var(--bad)}
 .me{background:none;border:0}.me svg{transition:transform .3s}
 .leaflet-popup-content{font:14px/1.4 system-ui,sans-serif;margin:12px 14px}
@@ -66,6 +67,8 @@ body.nav #side{display:none}body.nav #hud{display:block}body.nav #navBtns{displa
   <section>
     <h2>Comprobar con el Catastro</h2>
     <div class="row"><span class="hint">Un punto cada</span><select id="step" style="width:auto"><option>50</option><option selected>100</option><option>200</option><option>500</option></select><span class="hint">m</span></div>
+    <div class="row" style="margin-top:6px"><span class="hint">Margen GPS</span><select id="tol" style="width:auto"><option value="0">Ninguno</option><option value="3">3 m</option><option value="5" selected>5 m</option><option value="10">10 m</option></select></div>
+    <p class="hint">Si un punto cae en parcela privada, la app busca el camino a ese lado y al otro de la ruta, dentro del margen. Los puntos se pueden arrastrar: al soltarlos se vuelve a consultar el Catastro.</p>
     <p><button id="chk" class="pri" style="width:100%">Comprobar ruta</button></p>
     <div id="prog"></div><div id="sum"></div>
     <ul class="leg">
@@ -301,6 +304,7 @@ const KIND={pub:['#3fbf5f','Dominio público','Parcela 9000 o más: camino públ
 function card(r){const k=KIND[r.kind];
   return '<span class="badge" style="background:'+k[0]+'">'+k[1]+'</span><br>'+k[2]+
   (r.ldt?'<br><b>'+esc(r.ldt)+'</b>':'')+
+  (r.adj?'<br><span style="color:#666">'+(r.adj==='mano'?'Punto movido a mano.':'Punto recolocado '+r.adj+' m para caer en el camino (margen GPS).')+'</span>':'')+
   (r.des&&!r.pc1?'<br><span style="color:#666">El Catastro dice: '+esc(r.des)+'</span>':'')+
   (r.pc1?'<br>Ref. catastral: '+esc(r.pc1+r.pc2)+'<br><a target="_blank" rel="noopener" href="https://www1.sedecatastro.gob.es/CYCBienInmueble/OVCListaBienes.aspx?rc1='+encodeURIComponent(r.pc1)+'&rc2='+encodeURIComponent(r.pc2)+'">Ver ficha en la Sede del Catastro</a>':
    '<br><a target="_blank" rel="noopener" href="'+VISOR+'">Abrir el visor oficial del Catastro</a>')}
@@ -314,27 +318,48 @@ async function info(ll){
 function samples(step){
   const out=[];let next=0;
   for(let i=0;i<pts.length-1;i++){const a=pts[i],b=pts[i+1],s=cum[i+1]-cum[i];
-    while(next<=cum[i+1]){const t=s?(next-cum[i])/s:0;out.push({lat:a[0]+(b[0]-a[0])*t,lng:a[1]+(b[1]-a[1])*t,at:next});next+=step}}
-  if(pts.length>1){const z=pts[pts.length-1];out.push({lat:z[0],lng:z[1],at:total()})}
+    // dirección perpendicular a la ruta (en metros) para buscar el camino a los lados
+    const ke=(b[1]-a[1])*111320*Math.cos(a[0]*Math.PI/180),kn=(b[0]-a[0])*111320,kl=Math.hypot(ke,kn)||1,pe=-kn/kl,pn=ke/kl;
+    while(next<=cum[i+1]){const t=s?(next-cum[i])/s:0;out.push({lat:a[0]+(b[0]-a[0])*t,lng:a[1]+(b[1]-a[1])*t,at:next,pe,pn});next+=step}}
+  if(pts.length>1){const z=pts[pts.length-1],q=out[out.length-1]||{};out.push({lat:z[0],lng:z[1],at:total(),pe:q.pe||0,pn:q.pn||0})}
   return out}
-function dot(s){const k=KIND[s.kind];
-  L.circleMarker([s.lat,s.lng],{radius:6,color:'#111',weight:1.5,fillColor:k[0],fillOpacity:1}).bindPopup(()=>card(s)).addTo(chkL)}
+const CLEAN={pc1:'',pc2:'',ldt:'',des:'',parc:'',adj:''};
+const ckIcon=c=>L.divIcon({className:'ck',html:'<i style="background:'+c+'"></i>',iconSize:[14,14]});
+function dot(s){
+  const m=L.marker([s.lat,s.lng],{draggable:editing,icon:ckIcon(KIND[s.kind][0]),zIndexOffset:500});
+  m.bindPopup(()=>card(s));
+  m.on('dragend',async()=>{const ll=m.getLatLng();m.setIcon(ckIcon('#ffffff'));
+    try{Object.assign(s,CLEAN,await queryCat(ll.lat,ll.lng))}catch(e){Object.assign(s,CLEAN,{kind:'err'})}
+    s.lat=ll.lat;s.lng=ll.lng;s.adj='mano';m.setIcon(ckIcon(KIND[s.kind][0]));summary();save();m.openPopup()});
+  m.addTo(chkL)}
+// si el punto cae en parcela normal, prueba a los lados de la ruta dentro del margen
+async function nudge(s,tol){
+  let best=null;
+  for(const d of [tol/2,-tol/2,tol,-tol]){
+    const lat=s.lat+d*s.pn/111320,lng=s.lng+d*s.pe/(111320*Math.cos(s.lat*Math.PI/180));
+    let q;try{q=await queryCat(lat,lng)}catch(e){break}
+    if(q.kind==='pub'||(q.kind==='none'&&!best))best={...CLEAN,...q,lat,lng,adj:Math.abs(d)};
+    if(q.kind==='pub')break;
+    await sleep(80)}
+  if(best)Object.assign(s,best)}
 function clearChecks(){if(checks.length){checks=[];chkL.clearLayers();$('#sum').innerHTML='';$('#prog').textContent='Ruta cambiada: vuelve a comprobarla.'}}
 function summary(){
   if(!checks.length){$('#sum').innerHTML='';return}
   const c={pub:0,none:0,priv:0,err:0};checks.forEach(s=>c[s.kind]++);const n=checks.length;
+  const moved=checks.filter(s=>s.adj&&s.adj!=='mano').length,hand=checks.filter(s=>s.adj==='mano').length;
   $('#sum').innerHTML='<div class="bar">'+['pub','none','priv','err'].map(k=>'<span style="width:'+(c[k]/n*100)+'%;background:'+KIND[k][0]+'"></span>').join('')+'</div>'+
    '<div class="hint">'+['pub','none','priv','err'].filter(k=>c[k]).map(k=>'<span class="sw" style="background:'+KIND[k][0]+'"></span> '+KIND[k][1]+': '+Math.round(c[k]/n*100)+'%').join(' · ')+'</div>'+
-   (c.priv?'<p class="hint">Toca los puntos rojos para ver la parcela. Si caen justo al borde de un camino, puede ser que la línea vaya unos metros desviada: ajústala sobre la foto.</p>':'');
+   (moved||hand?'<p class="hint">'+[moved?moved+' recolocados por el margen GPS':'',hand?hand+' movidos a mano':''].filter(Boolean).join(' · ')+'.</p>':'')+
+   (c.priv?'<p class="hint">Toca los puntos rojos para ver la parcela. Si el camino se ve en la foto justo al lado, arrastra el punto encima y se vuelve a consultar.</p>':'');
 }
 let running=false;
 $('#chk').onclick=async()=>{
   if(running){running=false;return}
   if(pts.length<2)return toast('Primero dibuja o importa una ruta');
   let step=+$('#step').value;if(total()/step>800){step=Math.ceil(total()/800);toast('Ruta larga: compruebo un punto cada '+step+' m')}
-  const S=samples(step);checks=[];chkL.clearLayers();running=true;$('#chk').textContent='Parar';
+  const S=samples(step),tol=+$('#tol').value;checks=[];chkL.clearLayers();running=true;$('#chk').textContent='Parar';
   for(let n=0;n<S.length&&running;n++){const s=S[n];
-    try{Object.assign(s,await queryCat(s.lat,s.lng))}
+    try{Object.assign(s,await queryCat(s.lat,s.lng));if(s.kind==='priv'&&tol)await nudge(s,tol)}
     catch(e){if(n===0||catBlocked){catBlocked=true;running=false;
       $('#prog').innerHTML='Este navegador no deja consultar el Catastro automáticamente. La capa sí funciona: acércate al máximo y lee el número de parcela (9000 o más = dominio público), o usa «Consultar parcela».';break}
       s.kind='err'}
@@ -398,13 +423,13 @@ const arrow='<svg viewBox="0 0 30 30" width="34" height="34"><path d="M15 2 L26 
 async function lock(){try{if(navigator.wakeLock)wake=await navigator.wakeLock.request('screen')}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&watch!==null)lock()});
 $('#nav').onclick=()=>{
-  document.body.classList.add('nav');editing=false;draw();setTimeout(()=>map.invalidateSize(),50);
+  document.body.classList.add('nav');editing=false;draw();chkL.eachLayer(m=>m.dragging&&m.dragging.disable());setTimeout(()=>map.invalidateSize(),50);
   if(!navigator.geolocation){$('#hudMain').textContent='Este navegador no da GPS';return}
   if(!isSecureContext){$('#hudMain').textContent='GPS no disponible';$('#hudSub').textContent='El navegador solo da la posición si la app está en una dirección https (mira las instrucciones).'}
   follow=true;lock();
   watch=navigator.geolocation.watchPosition(onPos,err=>{$('#hudMain').textContent='Sin GPS';$('#hudSub').textContent=err.code===1?'Has denegado el permiso de ubicación. Actívalo en los ajustes del navegador.':err.message},{enableHighAccuracy:true,maximumAge:2000,timeout:30000})};
 $('#exit').onclick=()=>{document.body.classList.remove('nav');if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;
-  try{wake&&wake.release()}catch(e){}wake=null;editing=true;draw();setTimeout(()=>map.invalidateSize(),50)};
+  try{wake&&wake.release()}catch(e){}wake=null;editing=true;draw();chkL.eachLayer(m=>m.dragging&&m.dragging.enable());setTimeout(()=>map.invalidateSize(),50)};
 $('#ctr').onclick=()=>{follow=true;if(lastPos)map.setView(lastPos,Math.max(map.getZoom(),16))};
 map.on('dragstart',()=>{if(watch!==null)follow=false});
 function onPos(p){
