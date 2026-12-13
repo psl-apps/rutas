@@ -24,7 +24,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .pri{background:var(--acc);color:#1d1f1a;border-color:var(--acc);font-weight:600}.pri:hover{background:#f0b456}
 .big{min-height:52px;font-size:17px;width:100%}
 .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#1d1f1a;padding:4px;border-radius:10px}
+.seg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;background:#1d1f1a;padding:4px;border-radius:10px}
 .seg button{border:0;background:transparent}.seg button.on{background:var(--acc);color:#1d1f1a;font-weight:600}
 input[type=text],select,textarea{font:inherit;font-size:16px;width:100%;background:#1d1f1a;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
 input[type=range]{width:100%;accent-color:var(--acc)}
@@ -35,6 +35,7 @@ textarea{height:70px;font-size:12px}
 .g{background:var(--ok)}.y{background:var(--warn)}.r{background:var(--bad)}.e{background:#888}
 .bar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:#1d1f1a;margin:8px 0 4px}.bar span{display:block;height:100%}
 #prog{font-size:13px;color:var(--mut)}
+.pad{display:grid;grid-template-columns:repeat(3,48px);gap:4px;margin:6px 0}.pad button{padding:0;font-size:18px}
 .v{background:#fff;border:3px solid var(--acc);border-radius:50%}.v0{border-color:var(--ok)}.vN{border-color:var(--bad)}
 .me{background:none;border:0}.me svg{transition:transform .3s}
 .leaflet-popup-content{font:14px/1.4 system-ui,sans-serif;margin:12px 14px}
@@ -56,9 +57,9 @@ body.nav #side{display:none}body.nav #hud{display:block}body.nav #navBtns{displa
   <p class="hint">Foto aérea del PNOA con el Catastro encima, para comprobar por dónde pasa tu ruta todoterreno.</p>
 
   <section>
-    <div class="seg"><button id="mDraw" class="on">Dibujar ruta</button><button id="mInfo">Consultar parcela</button></div>
+    <div class="seg"><button id="mDraw" class="on">A mano</button><button id="mAuto">Por caminos</button><button id="mInfo">Consultar</button></div>
     <p class="hint" id="hint"></p>
-    <div class="row"><button id="undo">Deshacer</button><button id="rev">Invertir</button><button id="fit">Ver entera</button><button id="clr">Borrar</button></div>
+    <div class="row"><button id="undo" title="Ctrl+Z">Deshacer</button><button id="redo" title="Ctrl+Y">Rehacer</button><button id="rev">Invertir</button><button id="fit">Ver entera</button><button id="clr">Borrar</button></div>
     <div class="stats" id="stats"></div>
   </section>
 
@@ -79,6 +80,9 @@ body.nav #side{display:none}body.nav #hud{display:block}body.nav #navBtns{displa
     <label class="row"><input type="checkbox" id="catOn" checked> Mostrar linderos</label>
     <label class="hint">Opacidad<input type="range" id="op" min="0.2" max="1" step="0.05" value="0.8"></label>
     <p class="hint">Se ve desde zoom 13. Muy de cerca sale el número de cada parcela.</p>
+    <p class="hint" style="margin-top:10px">¿Los linderos no cuadran con la foto? Muévelos hasta que encajen con muros, bancales o lindes. La comprobación de la ruta usa este ajuste.</p>
+    <div class="pad"><span></span><button data-d="0,1" aria-label="Mover al norte">↑</button><span></span><button data-d="-1,0" aria-label="Mover al oeste">←</button><button id="off0">0</button><button data-d="1,0" aria-label="Mover al este">→</button><span></span><button data-d="0,-1" aria-label="Mover al sur">↓</button><span></span></div>
+    <p class="hint" id="offTxt"></p>
   </section>
 
   <section>
@@ -138,7 +142,8 @@ $('#op').oninput=e=>cat.setOpacity(+e.target.value);
 let pts=[],checks=[],undoStack=[],mode='draw',editing=true;
 const line=L.polyline([],{color:'#e8a33d',weight:5,opacity:.95}).addTo(map);
 const vtx=L.layerGroup().addTo(map), chkL=L.layerGroup().addTo(map);
-const snap=()=>{undoStack.push(JSON.stringify(pts));if(undoStack.length>100)undoStack.shift()};
+let redoStack=[];
+const snap=()=>{undoStack.push(JSON.stringify(pts));if(undoStack.length>100)undoStack.shift();redoStack=[]};
 const P=ll=>L.CRS.EPSG3857.project(L.latLng(ll));
 let cum=[0];
 function calc(){cum=[0];for(let i=1;i<pts.length;i++)cum.push(cum[i-1]+L.latLng(pts[i-1]).distanceTo(pts[i]))}
@@ -153,35 +158,116 @@ function near(ll){
 
 function draw(){
   calc();line.setLatLngs(pts);vtx.clearLayers();
-  const many=pts.length>300;
+  const keyed=pts.some(p=>p[2]),many=!keyed&&pts.length>300;
   if(editing&&!many)pts.forEach((p,i)=>{
+    if(keyed&&!p[2]&&i!==0&&i!==pts.length-1)return;
     const m=L.marker(p,{draggable:true,autoPan:true,icon:L.divIcon({className:'v'+(i===0?' v0':i===pts.length-1?' vN':''),iconSize:[16,16]})});
     m.on('dragstart',snap);
-    m.on('drag',e=>{pts[i]=[e.latlng.lat,e.latlng.lng];line.setLatLngs(pts)});
+    m.on('drag',e=>{pts[i]=[e.latlng.lat,e.latlng.lng,1];line.setLatLngs(pts)});
     m.on('dragend',()=>{clearChecks();draw();save()});
     const rm=e=>{L.DomEvent.stop(e);snap();pts.splice(i,1);clearChecks();draw();save()};
     m.on('contextmenu',rm);m.on('dblclick',rm);
     vtx.addLayer(m)});
   $('#hint').textContent=mode==='info'?'Toca cualquier punto del mapa para ver qué parcela es.':
+    mode==='auto'?(pts.length?'Toca el siguiente destino y la app trazará el camino por pistas y caminos de OpenStreetMap. Pon puntos intermedios para forzar por dónde pasa.':'Toca el punto de salida. Luego toca el destino y la app buscará el camino.'):
     many?'Ruta con muchos puntos (importada): se puede revisar y comprobar, pero los puntos no se muestran para editarlos.':
     'Toca el mapa para añadir puntos. Arrastra un punto para moverlo; doble toque o clic derecho para quitarlo. Toca la línea para meter un punto en medio.';
   $('#stats').innerHTML='<div><b>'+fmt(total())+'</b>distancia</div><div><b>'+pts.length+'</b>puntos</div>';
 }
-function save(){LS.set('pp.cur',{pts,checks:packChecks(),name:$('#name').value})}
+function save(){LS.set('pp.cur',{pts,checks:packChecks(),name:$('#name').value,off})}
 
 map.on('click',e=>{
   if(mode==='info')return info(e.latlng);
-  snap();pts.push([e.latlng.lat,e.latlng.lng]);clearChecks();draw();save()});
+  if(mode==='auto'&&pts.length)return routeTo(e.latlng);
+  snap();pts.push([e.latlng.lat,e.latlng.lng,1]);clearChecks();draw();save()});
 line.on('click',e=>{
   L.DomEvent.stopPropagation(e);
   if(mode==='info')return info(e.latlng);
-  if(pts.length<2||!editing||pts.length>300)return;
-  const n=near([e.latlng.lat,e.latlng.lng]);snap();pts.splice(n.i+1,0,[e.latlng.lat,e.latlng.lng]);clearChecks();draw();save()});
+  if(pts.length<2||!editing||(!pts.some(p=>p[2])&&pts.length>300))return;
+  const n=near([e.latlng.lat,e.latlng.lng]);snap();pts.splice(n.i+1,0,[e.latlng.lat,e.latlng.lng,1]);clearChecks();draw();save()});
 
-function setMode(m){mode=m;$('#mDraw').classList.toggle('on',m==='draw');$('#mInfo').classList.toggle('on',m==='info');
-  m==='draw'?map.doubleClickZoom.disable():map.doubleClickZoom.enable();draw()}
-$('#mDraw').onclick=()=>setMode('draw');$('#mInfo').onclick=()=>setMode('info');
-$('#undo').onclick=()=>{if(!undoStack.length)return toast('Nada que deshacer');pts=JSON.parse(undoStack.pop());clearChecks();draw();save()};
+/* ---------- trazado automático por caminos (BRouter + OpenStreetMap) ---------- */
+const BR='https://brouter.de/brouter';
+// Perfil propio para todoterreno: prefiere pistas, evita lo marcado como privado o prohibido a motor, sendas y bolardos
+const PROFILE=`---context:global
+assign processUnusedTags = false
+assign turnInstructionMode = 0
+assign validForCars = true
+assign downhillcost = 0
+assign downhillcutoff = 0
+assign uphillcost = 0
+assign uphillcutoff = 0
+
+---context:way
+assign turncost = 50
+assign initialcost = 0
+assign motoryes = or motor_vehicle=yes|permissive|designated|destination motorcar=yes|permissive|designated|destination
+assign motorno = or or access=no|private vehicle=no|private or motor_vehicle=no|private|agricultural|forestry motorcar=no|private|agricultural|forestry
+assign forbidden = and motorno not motoryes
+assign costfactor =
+  switch forbidden 10000
+  switch highway=motorway|motorway_link|trunk|trunk_link 3
+  switch highway=primary|primary_link 2
+  switch highway=secondary|secondary_link|tertiary|tertiary_link 1.5
+  switch highway=unclassified|residential|service|living_street|road 1.2
+  switch highway=track switch tracktype=grade5 1.6 1
+  10000
+
+---context:node
+assign initialcost = switch barrier=bollard|block|chain|kissing_gate|stile|cycle_barrier|turnstile|log 1000000 0
+`;
+let profId=null,profErr='',routing=false;
+async function getProfile(){
+  if(profId)return profId;
+  try{const r=await fetch(BR+'/profile',{method:'POST',body:PROFILE});const t=await r.text();
+    const j=JSON.parse(t);if(j.profileid){profId=j.profileid;return profId}profErr=j.error||t.slice(0,120)}
+  catch(e){profErr=e.message}
+  return null}
+async function brouter(a,b,prof){
+  const ll=[a,b].map(p=>p[1].toFixed(6)+','+p[0].toFixed(6)).join('|');
+  const r=await fetch(BR+'?lonlats='+ll+'&profile='+encodeURIComponent(prof)+'&alternativeidx=0&format=geojson');
+  const t=await r.text();if(!r.ok)throw new Error(t.trim().slice(0,160));
+  return JSON.parse(t).features[0].geometry.coordinates.map(c=>[c[1],c[0]])}
+async function route(a,b){
+  let prof=await getProfile();
+  if(prof){try{return await brouter(a,b,prof)}
+    catch(e){if(!/profile/i.test(e.message))throw e;profId=null;prof=await getProfile();if(prof)return brouter(a,b,prof)}}
+  toast('No he podido usar el perfil todoterreno ('+profErr+'). Uso el de coche normal, que puede evitar pistas.',7000);
+  return brouter(a,b,'car-eco')}
+async function routeTo(ll){
+  if(routing)return;routing=true;toast('Buscando camino…',30000);
+  const a=pts[pts.length-1];
+  try{let seg=await route(a,[ll.lat,ll.lng]);
+    if(seg.length<2)throw new Error('sin resultado');
+    if(L.latLng(a).distanceTo(seg[0])<3)seg=seg.slice(1);
+    const d0=total();snap();seg.forEach(p=>pts.push(p));pts[pts.length-1]=[...pts[pts.length-1].slice(0,2),1];
+    clearChecks();draw();save();toast('Tramo añadido: '+fmt(total()-d0))}
+  catch(e){toast('No he encontrado camino hasta ahí. Acerca el punto a una pista, pon uno intermedio o dibújalo a mano.'+(e.message?' ('+e.message.slice(0,90)+')':''),8000)}
+  routing=false}
+
+function setMode(m){mode=m;$('#mDraw').classList.toggle('on',m==='draw');$('#mAuto').classList.toggle('on',m==='auto');$('#mInfo').classList.toggle('on',m==='info');
+  m==='info'?map.doubleClickZoom.enable():map.doubleClickZoom.disable();draw()}
+$('#mDraw').onclick=()=>setMode('draw');$('#mAuto').onclick=()=>setMode('auto');$('#mInfo').onclick=()=>setMode('info');
+function undo(){if(!undoStack.length)return toast('Nada que deshacer');redoStack.push(JSON.stringify(pts));pts=JSON.parse(undoStack.pop());clearChecks();draw();save()}
+function redo(){if(!redoStack.length)return toast('Nada que rehacer');undoStack.push(JSON.stringify(pts));pts=JSON.parse(redoStack.pop());clearChecks();draw();save()}
+$('#undo').onclick=undo;$('#redo').onclick=redo;
+document.addEventListener('keydown',e=>{
+  if(!(e.ctrlKey||e.metaKey)||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;
+  const k=e.key.toLowerCase();
+  if(k==='z'&&!e.shiftKey){e.preventDefault();undo()}
+  else if(k==='y'||(k==='z'&&e.shiftKey)){e.preventDefault();redo()}});
+
+/* ---------- desfase del Catastro respecto a la foto ---------- */
+let off=LS.get('pp.off',{e:0,n:0});
+const mpp=()=>40075016.686*Math.cos(map.getCenter().lat*Math.PI/180)/Math.pow(2,map.getZoom()+8);
+function applyOff(){
+  const c=cat.getContainer(),m=mpp();
+  if(c)c.style.transform=(off.e||off.n)?'translate('+(off.e/m)+'px,'+(-off.n/m)+'px)':'';
+  $('#offTxt').textContent=(off.e||off.n)?'Desfase: '+[off.e?Math.abs(off.e)+' m al '+(off.e>0?'este':'oeste'):'',off.n?Math.abs(off.n)+' m al '+(off.n>0?'norte':'sur'):''].filter(Boolean).join(' y ')+'. Pulsa 0 para quitarlo.':'Sin desfase.'}
+function setOff(o,quiet){off={e:o.e||0,n:o.n||0};LS.set('pp.off',off);applyOff();if(!quiet){clearChecks();save()}}
+document.querySelectorAll('.pad [data-d]').forEach(b=>b.onclick=()=>{const[x,y]=b.dataset.d.split(',').map(Number);setOff({e:off.e+x,n:off.n+y})});
+$('#off0').onclick=()=>setOff({e:0,n:0});
+map.on('zoomend moveend',applyOff);cat.on('add load',applyOff);
 $('#rev').onclick=()=>{snap();pts.reverse();checks=[];chkL.clearLayers();draw();save()};
 $('#clr').onclick=()=>{if(!pts.length)return;snap();pts=[];clearChecks();draw();save();toast('Ruta borrada. Pulsa Deshacer si te has equivocado.')};
 $('#fit').onclick=fit;
@@ -195,6 +281,8 @@ let catBlocked=false;
 const VISOR='https://www1.sedecatastro.gob.es/Cartografia/mapa.aspx';
 const parse=t=>({pc1:grab(t,'pc1'),pc2:grab(t,'pc2'),ldt:grab(t,'ldt'),des:grab(t,'des')});
 async function queryCat(lat,lng){
+  // el punto se toma sobre la foto; se lleva a su sitio en el Catastro quitando el desfase ajustado
+  lat-=off.n/111320;lng-=off.e/(111320*Math.cos(lat*Math.PI/180));
   const x=lng.toFixed(6),y=lat.toFixed(6);
   // servicio JSON (parámetros CoorX/CoorY) y, si no da parcela, el servicio XML clásico
   let d=parse(await (await fetch(CAT+'&CoorX='+x+'&CoorY='+y+'&Coordenada_X='+x+'&Coordenada_Y='+y)).text());
@@ -264,9 +352,9 @@ function refreshList(){const R=LS.get('pp.routes',{}),k=Object.keys(R).sort();
   $('#list').innerHTML=k.length?k.map(n=>'<option>'+esc(n)+'</option>').join(''):'<option value="">(sin rutas guardadas)</option>'}
 $('#save').onclick=()=>{if(pts.length<2)return toast('No hay ruta que guardar');
   const n=$('#name').value.trim()||('Ruta '+new Date().toLocaleDateString('es-ES'));$('#name').value=n;
-  const R=LS.get('pp.routes',{});R[n]={pts,checks:packChecks()};LS.set('pp.routes',R);refreshList();$('#list').value=n;save();toast('Guardada: '+n)};
+  const R=LS.get('pp.routes',{});R[n]={pts,checks:packChecks(),off};LS.set('pp.routes',R);refreshList();$('#list').value=n;save();toast('Guardada: '+n)};
 $('#load').onclick=()=>{const n=$('#list').value,r=LS.get('pp.routes',{})[n];if(!r)return;
-  snap();pts=r.pts;$('#name').value=n;draw();unpackChecks(r.checks);fit();save()};
+  snap();pts=r.pts;$('#name').value=n;setOff(r.off||{},true);draw();unpackChecks(r.checks);fit();save()};
 $('#del').onclick=()=>{const n=$('#list').value,R=LS.get('pp.routes',{});if(!R[n])return;delete R[n];LS.set('pp.routes',R);refreshList();toast('Borrada: '+n)};
 $('#name').oninput=save;
 
@@ -298,7 +386,7 @@ function dec(s){let i=0,la=0,lg=0;const r=[];while(i<s.length){for(const k of[0,
 $('#share').onclick=async()=>{if(pts.length<2)return toast('No hay ruta que enviar');
   let sp=pts,simp=false;if(sp.length>1500){sp=simplify(sp,6);simp=true}
   const pc=simp?null:packChecks();
-  const u=location.href.split('#')[0]+'#r='+encodeURIComponent(enc(sp))+'&n='+encodeURIComponent($('#name').value.trim())+(pc?'&c='+pc.step+'.'+pc.s:'');
+  const u=location.href.split('#')[0]+'#r='+encodeURIComponent(enc(sp))+'&n='+encodeURIComponent($('#name').value.trim())+(pc?'&c='+pc.step+'.'+pc.s:'')+(off.e||off.n?'&o='+off.e+','+off.n:'');
   const t=$('#link');t.hidden=false;t.value=u;t.select();
   if(location.protocol==='file:')toast('Ojo: el enlace solo funciona si la app está subida a internet (mira las instrucciones).',6000);
   if(navigator.share){try{await navigator.share({title:'Ruta: '+($('#name').value||'sin nombre'),url:u});return}catch(e){}}
@@ -339,11 +427,12 @@ function onPos(p){
 /* ---------- arranque ---------- */
 $('#mini').onclick=()=>{const s=$('#side');s.classList.toggle('mini');$('#mini').textContent=s.classList.contains('mini')?'Mostrar':'Ocultar';setTimeout(()=>map.invalidateSize(),50)};
 refreshList();
-const hm=location.hash.match(/r=([^&]+)(?:&n=([^&]*))?(?:&c=(\d+)\.([pnxe]+))?/);
-if(hm){try{pts=dec(decodeURIComponent(hm[1]));$('#name').value=decodeURIComponent(hm[2]||'');draw();
+const hm=location.hash.match(/r=([^&]+)(?:&n=([^&]*))?(?:&c=(\d+)\.([pnxe]+))?(?:&o=(-?\d+),(-?\d+))?/);
+if(hm){try{pts=dec(decodeURIComponent(hm[1]));$('#name').value=decodeURIComponent(hm[2]||'');setOff({e:+(hm[5]||0),n:+(hm[6]||0)},true);draw();
     if(hm[3])unpackChecks({step:+hm[3],s:hm[4]});fit();save();toast('Ruta recibida. Pulsa Guardar para quedártela en este móvil.',6000)}catch(e){toast('El enlace de ruta no es válido')}
   history.replaceState(null,'',location.pathname+location.search)}
-else{const c=LS.get('pp.cur',null);if(c&&c.pts){pts=c.pts;$('#name').value=c.name||'';draw();unpackChecks(c.checks)}}
+else{const c=LS.get('pp.cur',null);if(c&&c.pts){pts=c.pts;$('#name').value=c.name||'';if(c.off)setOff(c.off,true);draw();unpackChecks(c.checks)}}
+applyOff();
 setMode('draw');
 }
 </script>
