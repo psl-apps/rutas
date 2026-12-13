@@ -47,6 +47,15 @@ textarea{height:70px;font-size:12px}
 #navBtns{display:none;position:fixed;right:12px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:1000;flex-direction:column;gap:10px}
 #navBtns button{min-height:56px;min-width:110px;font-size:17px;border-radius:14px;box-shadow:0 3px 12px rgba(0,0,0,.4)}
 body.nav #side{display:none}body.nav #hud{display:block}body.nav #navBtns{display:flex}
+#dlv{position:fixed;inset:0;z-index:3000;background:var(--bg);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+#dlv[hidden]{display:none}
+#dlv header{padding:14px 16px 6px}#dlv>p{margin:0 16px 8px}
+#dlmap{height:46vh;min-height:220px;position:relative;flex:none;background:#0f100d}
+#spot{position:absolute;inset:0;z-index:500;pointer-events:none}
+.dlb{overflow:auto;padding:12px 16px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px;max-width:760px;width:100%;margin:0 auto}
+.dlb a{color:var(--acc)}
+.mrow{display:flex;gap:8px;align-items:center;border-top:1px solid var(--line);padding-top:10px}
+.mrow div{flex:1}.mrow input{padding:6px 8px;font-size:15px}.mrow small{display:block;color:var(--mut);font-size:12px;margin-top:3px}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:10px;z-index:2000;font-size:14px;max-width:90vw;display:none}
 @media(max-width:760px){#app{flex-direction:column-reverse}#side{width:auto;max-height:48%}#side.mini{max-height:64px;overflow:hidden}}
 @media(min-width:761px){#mini{display:none}}
@@ -80,7 +89,9 @@ body.nav #side{display:none}body.nav #hud{display:block}body.nav #navBtns{displa
 
   <section>
     <h2>Capa del Catastro</h2>
-    <label class="row"><input type="checkbox" id="catOn" checked> Mostrar linderos</label>
+    <label class="row"><input type="checkbox" id="catOn" checked> Catastro en línea (rosa)</label>
+    <label class="row"><input type="checkbox" id="locOn" checked> Parcelas descargadas (amarillo)</label>
+    <p><button id="dlOpen" style="width:100%">Mapas descargados</button></p>
     <label class="hint">Opacidad<input type="range" id="op" min="0.2" max="1" step="0.05" value="0.8"></label>
     <p class="hint">Se ve desde zoom 13. Muy de cerca sale el número de cada parcela.</p>
     <p class="hint" style="margin-top:10px">¿Los linderos no cuadran con la foto? Muévelos hasta que encajen con muros, bancales o lindes. La comprobación de la ruta usa este ajuste.</p>
@@ -110,9 +121,22 @@ body.nav #side{display:none}body.nav #hud{display:block}body.nav #navBtns{displa
 </div>
 <div id="hud"><div id="hudMain">Buscando GPS…</div><div id="hudSub"></div></div>
 <div id="navBtns"><button id="ctr" class="pri">Centrar</button><button id="exit">Salir</button></div>
+<div id="dlv" hidden>
+  <header><h1>Mapas descargados</h1><button id="dlClose" class="pri">Volver al mapa</button></header>
+  <p class="hint">Lo iluminado funciona sin conexión y sin límite del Catastro. Lo oscuro se consulta en línea.</p>
+  <div id="dlmap"><canvas id="spot"></canvas></div>
+  <div class="dlb">
+    <label class="btn pri">Añadir municipio (.zip o .gml)<input type="file" id="dlFile" accept=".zip,.gml,.xml" multiple hidden></label>
+    <div id="dlProg" class="hint"></div>
+    <p class="hint">Se descargan gratis del Catastro: <a href="https://www.catastro.hacienda.gob.es/webinspire/index.html" target="_blank" rel="noopener">página de descargas INSPIRE del Catastro</a>, o directamente la <a href="https://www.catastro.hacienda.gob.es/INSPIRE/CadastralParcels/ES.SDGC.CP.atom.xml" target="_blank" rel="noopener">lista de parcelas por provincias</a>. Elige la provincia, luego el municipio, baja su zip de parcelas catastrales y añádelo aquí tal cual, sin descomprimir.</p>
+    <div id="dlList"></div>
+    <button id="dlClose2" class="big">Volver al mapa</button>
+  </div>
+</div>
 <div id="toast"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -135,8 +159,9 @@ const bases={
 const baseName=LS.get('pp.base','Satélite (PNOA)');
 (bases[baseName]||bases['Satélite (PNOA)']).addTo(map);
 map.on('baselayerchange',e=>LS.set('pp.base',e.name));
-const cat=L.tileLayer.wms('https://ovc.catastro.meh.es/Cartografia/WMS/ServidorWMS.aspx',{layers:'Catastro',format:'image/png',transparent:true,version:'1.1.1',minZoom:13,maxZoom:20,opacity:.8,attribution:'© D.G. del Catastro'}).addTo(map);
+const cat=L.tileLayer.wms('https://ovc.catastro.meh.es/Cartografia/WMS/ServidorWMS.aspx',{layers:'Catastro',format:'image/png',transparent:true,version:'1.1.1',minZoom:13,maxZoom:20,opacity:.8,tileSize:512,updateWhenIdle:true,updateWhenZooming:false,keepBuffer:4,attribution:'© D.G. del Catastro'}).addTo(map);
 L.control.layers(bases,{'Catastro':cat},{position:'topright'}).addTo(map);
+let tileErrT=0;cat.on('tileerror',()=>{const t=Date.now();if(t-tileErrT>60000){tileErrT=t;toast('El Catastro no está enviando las parcelas. Si has consultado mucho, puede ser su límite por hora: espera un rato.',7000)}});
 $('#catOn').onchange=e=>e.target.checked?cat.addTo(map):map.removeLayer(cat);
 map.on('overlayadd overlayremove',()=>$('#catOn').checked=map.hasLayer(cat));
 $('#op').oninput=e=>cat.setOpacity(+e.target.value);
@@ -231,12 +256,21 @@ async function brouter(a,b,prof){
   const r=await fetch(BR+'?lonlats='+ll+'&profile='+encodeURIComponent(prof)+'&alternativeidx=0&format=geojson');
   const t=await r.text();if(!r.ok)throw new Error(t.trim().slice(0,160));
   return JSON.parse(t).features[0].geometry.coordinates.map(c=>[c[1],c[0]])}
+// Valhalla (servidor de OpenStreetMap/FOSSGIS): coche con preferencia máxima por pistas; respeta accesos privados y prohibidos
+const VH='https://valhalla1.openstreetmap.de/route?json=';
+async function valhalla(a,b){
+  const q={locations:[{lat:a[0],lon:a[1]},{lat:b[0],lon:b[1]}],costing:'auto',
+    costing_options:{auto:{use_tracks:1,use_highways:0.1,use_tolls:0}},units:'kilometers',directions_type:'none'};
+  const r=await fetch(VH+encodeURIComponent(JSON.stringify(q)));const t=await r.text();
+  let j;try{j=JSON.parse(t)}catch(e){throw new Error('respuesta rara de Valhalla')}
+  if(!r.ok||!j.trip)throw new Error(j.error||('Valhalla '+r.status));
+  const out=[];j.trip.legs.forEach(l=>dec(l.shape,1e6).forEach(p=>out.push(p)));return out}
 async function route(a,b){
-  let prof=await getProfile();
-  if(prof){try{return await brouter(a,b,prof)}
-    catch(e){if(!/profile/i.test(e.message))throw e;profId=null;prof=await getProfile();if(prof)return brouter(a,b,prof)}}
-  toast('No he podido usar el perfil todoterreno ('+profErr+'). Uso el de coche normal, que puede evitar pistas.',7000);
-  return brouter(a,b,'car-eco')}
+  const errs=[];
+  try{return await valhalla(a,b)}catch(e){errs.push('Valhalla: '+e.message)}
+  try{const prof=await getProfile();if(prof)return await brouter(a,b,prof);errs.push('BRouter perfil: '+profErr)}catch(e){errs.push('BRouter: '+e.message)}
+  try{return await brouter(a,b,'car-eco')}catch(e){errs.push('BRouter coche: '+e.message)}
+  throw new Error(errs.join(' · '))}
 async function routeTo(ll){
   if(routing)return;routing=true;toast('Buscando camino…',30000);
   const a=pts[pts.length-1];
@@ -245,7 +279,7 @@ async function routeTo(ll){
     if(L.latLng(a).distanceTo(seg[0])<3)seg=seg.slice(1);
     const d0=total();snap();seg.forEach(p=>pts.push(p));pts[pts.length-1]=[...pts[pts.length-1].slice(0,2),1];
     clearChecks();draw();save();toast('Tramo añadido: '+fmt(total()-d0))}
-  catch(e){toast('No he encontrado camino hasta ahí. Acerca el punto a una pista, pon uno intermedio o dibújalo a mano.'+(e.message?' ('+e.message.slice(0,90)+')':''),8000)}
+  catch(e){toast('No he encontrado camino hasta ahí. Acerca el punto a una pista, pon uno intermedio o dibújalo a mano.'+(e.message?' ('+e.message.slice(0,220)+')':''),12000)}
   routing=false}
 
 function setMode(m){mode=m;$('#mDraw').classList.toggle('on',m==='draw');$('#mAuto').classList.toggle('on',m==='auto');$('#mInfo').classList.toggle('on',m==='info');
@@ -267,7 +301,7 @@ function applyOff(){
   const c=cat.getContainer(),m=mpp();
   if(c)c.style.transform=(off.e||off.n)?'translate('+(off.e/m)+'px,'+(-off.n/m)+'px)':'';
   $('#offTxt').textContent=(off.e||off.n)?'Desfase: '+[off.e?Math.abs(off.e)+' m al '+(off.e>0?'este':'oeste'):'',off.n?Math.abs(off.n)+' m al '+(off.n>0?'norte':'sur'):''].filter(Boolean).join(' y ')+'. Pulsa 0 para quitarlo.':'Sin desfase.'}
-function setOff(o,quiet){off={e:o.e||0,n:o.n||0};LS.set('pp.off',off);applyOff();if(!quiet){clearChecks();save()}}
+function setOff(o,quiet){off={e:o.e||0,n:o.n||0};LS.set('pp.off',off);applyOff();if(typeof drawLocal==='function')drawLocal();if(!quiet){clearChecks();save()}}
 document.querySelectorAll('.pad [data-d]').forEach(b=>b.onclick=()=>{const[x,y]=b.dataset.d.split(',').map(Number);setOff({e:off.e+x,n:off.n+y})});
 $('#off0').onclick=()=>setOff({e:0,n:0});
 map.on('zoomend moveend',applyOff);cat.on('add load',applyOff);
@@ -282,14 +316,25 @@ const XML=ll=>'https://ovc.catastro.meh.es/ovcservweb/OVCSWLocalizacionRC/OVCCoo
 const grab=(t,n)=>{const m=t.match(new RegExp('"'+n+'"\\s*:\\s*"([^"]*)"'))||t.match(new RegExp('<'+n+'>([^<]*)</'+n+'>'));return m?m[1].trim():''};
 let catBlocked=false;
 const VISOR='https://www1.sedecatastro.gob.es/Cartografia/mapa.aspx';
-const parse=t=>({pc1:grab(t,'pc1'),pc2:grab(t,'pc2'),ldt:grab(t,'ldt'),des:grab(t,'des')});
+const parse=t=>{if(/l[ií]mite de peticiones/i.test(t))throw new Error('LIMITE');return{pc1:grab(t,'pc1'),pc2:grab(t,'pc2'),ldt:grab(t,'ldt'),des:grab(t,'des')}};
+const LIMMSG='El Catastro ha bloqueado temporalmente las consultas desde tu conexión por superar su límite de peticiones por hora. Espera alrededor de una hora y vuelve a probar.';
+// caché de consultas (≈1 m) para no repetir peticiones al Catastro
+const qc=LS.get('pp.qc',{});let qcT;
+const qcSave=()=>{clearTimeout(qcT);qcT=setTimeout(()=>{const k=Object.keys(qc);if(k.length>4000)k.slice(0,k.length-4000).forEach(x=>delete qc[x]);LS.set('pp.qc',qc)},1500)};
 async function queryCat(lat,lng){
   // el punto se toma sobre la foto; se lleva a su sitio en el Catastro quitando el desfase ajustado
   lat-=off.n/111320;lng-=off.e/(111320*Math.cos(lat*Math.PI/180));
+  const loc=localQuery(lat,lng);if(loc)return loc;
+  const key=lat.toFixed(5)+','+lng.toFixed(5);
+  if(qc[key])return{...qc[key]};
+  const r=await queryCatNet(lat,lng);
+  if(r.kind!=='err'){qc[key]=r;qcSave()}
+  return{...r}}
+async function queryCatNet(lat,lng){
   const x=lng.toFixed(6),y=lat.toFixed(6);
   // servicio JSON (parámetros CoorX/CoorY) y, si no da parcela, el servicio XML clásico
   let d=parse(await (await fetch(CAT+'&CoorX='+x+'&CoorY='+y+'&Coordenada_X='+x+'&Coordenada_Y='+y)).text());
-  if(!d.pc1){try{const d2=parse(await (await fetch(XML({lat,lng}))).text());if(d2.pc1||d2.des)d=d2}catch(e){}}
+  if(!d.pc1){try{const d2=parse(await (await fetch(XML({lat,lng}))).text());if(d2.pc1||d2.des)d=d2}catch(e){if(e.message==='LIMITE')throw e}}
   if(!d.pc1){
     if(!d.des)return{kind:'err',des:'Respuesta del Catastro no reconocida'};
     return{kind:/ninguna|no hay|no existe|no se (ha )?encontr|sin parcela/i.test(d.des)?'none':'err',des:d.des};
@@ -304,6 +349,7 @@ const KIND={pub:['#3fbf5f','Dominio público','Parcela 9000 o más: camino públ
 function card(r){const k=KIND[r.kind];
   return '<span class="badge" style="background:'+k[0]+'">'+k[1]+'</span><br>'+k[2]+
   (r.ldt?'<br><b>'+esc(r.ldt)+'</b>':'')+
+  (r.src==='descarga'?'<br><span style="color:#666">Según el mapa descargado'+(r.muni?' de '+esc(r.muni):'')+'.</span>':'')+
   (r.adj?'<br><span style="color:#666">'+(r.adj==='mano'?'Punto movido a mano.':'Punto recolocado '+r.adj+' m para caer en el camino (margen GPS).')+'</span>':'')+
   (r.des&&!r.pc1?'<br><span style="color:#666">El Catastro dice: '+esc(r.des)+'</span>':'')+
   (r.pc1?'<br>Ref. catastral: '+esc(r.pc1+r.pc2)+'<br><a target="_blank" rel="noopener" href="https://www1.sedecatastro.gob.es/CYCBienInmueble/OVCListaBienes.aspx?rc1='+encodeURIComponent(r.pc1)+'&rc2='+encodeURIComponent(r.pc2)+'">Ver ficha en la Sede del Catastro</a>':
@@ -311,8 +357,144 @@ function card(r){const k=KIND[r.kind];
 async function info(ll){
   const pop=L.popup().setLatLng(ll).setContent('Consultando el Catastro…').openOn(map);
   try{const r=await queryCat(ll.lat,ll.lng);pop.setContent(card(r))}
-  catch(e){pop.setContent('Tu navegador no deja consultar el Catastro desde aquí.<br><a target="_blank" rel="noopener" href="'+VISOR+'">Abrir el visor oficial del Catastro</a><br><span style="color:#666">Truco: con el zoom al máximo se lee el número de parcela en el mapa. 9000 o más = dominio público.</span>')}
+  catch(e){if(e.message==='LIMITE')return pop.setContent(LIMMSG);pop.setContent('Tu navegador no deja consultar el Catastro desde aquí.<br><a target="_blank" rel="noopener" href="'+VISOR+'">Abrir el visor oficial del Catastro</a><br><span style="color:#666">Truco: con el zoom al máximo se lee el número de parcela en el mapa. 9000 o más = dominio público.</span>')}
 }
+
+/* ---------- mapas descargados (INSPIRE del Catastro, por municipio) ---------- */
+const CELL=0.0025,GRID=0.01;
+let munis=[];
+const IDB={db:null,
+  open(){return this.db||(this.db=new Promise((ok,ko)=>{const r=indexedDB.open('pistas',1);r.onupgradeneeded=()=>r.result.createObjectStore('muni',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>ko(r.error)}))},
+  async run(mode,fn){const d=await this.open();return new Promise((ok,ko)=>{const t=d.transaction('muni',mode),r=fn(t.objectStore('muni'));t.oncomplete=()=>ok(r&&r.result);t.onerror=()=>ko(t.error)})},
+  all(){return this.run('readonly',s=>s.getAll())},put(v){return this.run('readwrite',s=>s.put(v))},del(id){return this.run('readwrite',s=>s.delete(id))}};
+// UTM (ETRS89/GRS80) -> lat/lng
+function utm2ll(E,N,zone){
+  const a=6378137,f=1/298.257222101,k0=0.9996,e2=f*(2-f),ep2=e2/(1-e2),x=E-500000;
+  const mu=N/k0/(a*(1-e2/4-3*e2*e2/64-5*e2*e2*e2/256)),r=Math.sqrt(1-e2),e1=(1-r)/(1+r);
+  const p=mu+(3*e1/2-27*e1**3/32)*Math.sin(2*mu)+(21*e1*e1/16-55*e1**4/32)*Math.sin(4*mu)+(151*e1**3/96)*Math.sin(6*mu)+(1097*e1**4/512)*Math.sin(8*mu);
+  const s=Math.sin(p),c=Math.cos(p),t=Math.tan(p),N1=a/Math.sqrt(1-e2*s*s),T=t*t,C=ep2*c*c,R=a*(1-e2)/Math.pow(1-e2*s*s,1.5),D=x/(N1*k0);
+  const lat=p-(N1*t/R)*(D*D/2-(5+3*T+10*C-4*C*C-9*ep2)*D**4/24+(61+90*T+298*C+45*T*T-252*ep2-3*C*C)*D**6/720);
+  const lon=(D-(1+2*T+C)*D**3/6+(5-2*C+28*T-3*C*C+8*ep2+24*T*T)*D**5/120)/c;
+  return[lat*180/Math.PI,zone*6-183+lon*180/Math.PI]}
+function crsOf(t){const m=t.match(/EPSG(?:\/0\/|::|:)(\d+)/);const c=m?+m[1]:25830;
+  if(c>25800&&c<25840)return{zone:c-25800};if(c>32600&&c<32661)return{zone:c-32600};if(c===4083)return{zone:28};if(c===4082)return{zone:27};
+  return{geo:true}}
+async function parseGML(text,onProg){
+  const blocks=text.split(/<cp:CadastralParcel[\s>]/).slice(1);const parcels=[];
+  let crs=crsOf(text.slice(0,200000));
+  for(let n=0;n<blocks.length;n++){const b=blocks[n];
+    const rc=(b.match(/<cp:nationalCadastralReference>([^<]+)</)||b.match(/gml:id="ES\.SDGC\.CP\.([^"]+)"/)||[])[1]||'';
+    const sm=b.match(/srsName="([^"]+)"/);const cr=sm?crsOf(sm[1]):crs;
+    const rings=[];let bb=[90,180,-90,-180];
+    for(const m of b.matchAll(/<gml:posList[^>]*>([^<]+)</g)){
+      const v=m[1].trim().split(/\s+/).map(Number),r=new Float64Array(v.length);
+      for(let i=0;i<v.length;i+=2){const ll=cr.geo?[v[i],v[i+1]]:utm2ll(v[i],v[i+1],cr.zone);r[i]=ll[0];r[i+1]=ll[1];
+        if(ll[0]<bb[0])bb[0]=ll[0];if(ll[1]<bb[1])bb[1]=ll[1];if(ll[0]>bb[2])bb[2]=ll[0];if(ll[1]>bb[3])bb[3]=ll[1]}
+      rings.push(r)}
+    if(rings.length)parcels.push({rc:rc.trim(),b:bb,r:rings});
+    if(n%400===0){onProg&&onProg(n,blocks.length);await sleep(0)}}
+  return parcels}
+function prepMuni(m){
+  m.cellSet=new Set(m.cells);m.grid=new Map();
+  m.parcels.forEach((p,k)=>{for(let i=Math.floor(p.b[0]/GRID);i<=Math.floor(p.b[2]/GRID);i++)for(let j=Math.floor(p.b[1]/GRID);j<=Math.floor(p.b[3]/GRID);j++){const key=i+'_'+j;let a=m.grid.get(key);if(!a)m.grid.set(key,a=[]);a.push(k)}});
+  return m}
+function buildMuni(id,name,parcels){
+  const bb=[90,180,-90,-180],cells=new Set();
+  parcels.forEach(p=>{bb[0]=Math.min(bb[0],p.b[0]);bb[1]=Math.min(bb[1],p.b[1]);bb[2]=Math.max(bb[2],p.b[2]);bb[3]=Math.max(bb[3],p.b[3]);
+    const i0=Math.floor(p.b[0]/CELL),i1=Math.floor(p.b[2]/CELL),j0=Math.floor(p.b[1]/CELL),j1=Math.floor(p.b[3]/CELL);
+    if((i1-i0+1)*(j1-j0+1)<=400)for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++)cells.add(i+'_'+j);
+    else{const r=p.r[0];for(let k=0;k<r.length;k+=2)cells.add(Math.floor(r[k]/CELL)+'_'+Math.floor(r[k+1]/CELL))}});
+  return{id,name,n:parcels.length,date:new Date().toLocaleDateString('es-ES'),bbox:bb,cells:[...cells],parcels}}
+function inRings(rings,y,x){let c=false;for(const r of rings)for(let i=0,j=r.length-2;i<r.length;j=i,i+=2){const yi=r[i],xi=r[i+1],yj=r[j],xj=r[j+1];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)c=!c}return c}
+function localQuery(lat,lng){
+  for(const m of munis){
+    if(lat<m.bbox[0]||lat>m.bbox[2]||lng<m.bbox[1]||lng>m.bbox[3])continue;
+    for(const k of m.grid.get(Math.floor(lat/GRID)+'_'+Math.floor(lng/GRID))||[]){const p=m.parcels[k];
+      if(lat<p.b[0]||lat>p.b[2]||lng<p.b[1]||lng>p.b[3]||!inRings(p.r,lat,lng))continue;
+      const rc=p.rc,ru=rc.match(/^(\d{5})([A-Z])(\d{3})(\d{5})$/);
+      if(ru){const par=+ru[4];return{kind:par>=9000?'pub':'priv',pc1:rc.slice(0,7),pc2:rc.slice(7),ldt:'Polígono '+(+ru[3])+' Parcela '+par,parc:String(par),src:'descarga',muni:m.name}}
+      return{kind:'priv',pc1:rc.slice(0,7),pc2:rc.slice(7),ldt:'Parcela urbana',src:'descarga',muni:m.name}}
+    if(m.cellSet.has(Math.floor(lat/CELL)+'_'+Math.floor(lng/CELL)))return{kind:'none',src:'descarga',muni:m.name,des:'Entre parcelas del mapa descargado'}}
+  return null}
+async function loadMunis(){try{munis=(await IDB.all()).map(prepMuni)}catch(e){munis=[]}drawLocal();renderDl()}
+
+/* capa de parcelas descargadas en el mapa principal */
+const locR=L.canvas({padding:.3}),locL=L.layerGroup().addTo(map);
+function drawLocal(){
+  locL.clearLayers();
+  if(!$('#locOn').checked||!munis.length||map.getZoom()<15)return;
+  const b=map.getBounds(),dl=off.n/111320,dg=off.e/(111320*Math.cos(b.getCenter().lat*Math.PI/180));
+  const s=b.getSouth()-dl,w=b.getWest()-dg,nn=b.getNorth()-dl,e=b.getEast()-dg;let count=0;
+  for(const m of munis){if(m.bbox[2]<s||m.bbox[0]>nn||m.bbox[3]<w||m.bbox[1]>e)continue;
+    const seen=new Set();
+    for(let i=Math.floor(s/GRID);i<=Math.floor(nn/GRID);i++)for(let j=Math.floor(w/GRID);j<=Math.floor(e/GRID);j++)
+      for(const k of m.grid.get(i+'_'+j)||[]){if(seen.has(k)||count>5000)continue;seen.add(k);const p=m.parcels[k];
+        if(p.b[2]<s||p.b[0]>nn||p.b[3]<w||p.b[1]>e)continue;count++;
+        const rings=p.r.map(r=>{const o=[];for(let q=0;q<r.length;q+=2)o.push([r[q]+dl,r[q+1]+dg]);return o});
+        L.polygon(rings,{renderer:locR,color:'#ffd24a',weight:1.2,fill:false,interactive:false}).addTo(locL)}}}
+map.on('moveend',drawLocal);$('#locOn').onchange=drawLocal;
+
+/* pantalla de mapas descargados */
+let dlMap=null;const spot=$('#spot');
+function drawSpot(){
+  if(!dlMap)return;const sz=dlMap.getSize(),dpr=window.devicePixelRatio||1;
+  spot.width=sz.x*dpr;spot.height=sz.y*dpr;spot.style.width=sz.x+'px';spot.style.height=sz.y+'px';
+  const g=spot.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.globalCompositeOperation='source-over';g.fillStyle='rgba(8,9,7,.78)';g.fillRect(0,0,sz.x,sz.y);
+  const rect=key=>{const[i,j]=key.split('_').map(Number),p0=dlMap.latLngToContainerPoint([(i+1)*CELL,j*CELL]),p1=dlMap.latLngToContainerPoint([i*CELL,(j+1)*CELL]);return[p0.x,p0.y,Math.max(2,p1.x-p0.x),Math.max(2,p1.y-p0.y)]};
+  g.globalCompositeOperation='destination-out';g.fillStyle='#000';
+  munis.forEach(m=>m.cells.forEach(k=>{const r=rect(k);g.fillRect(r[0]-.5,r[1]-.5,r[2]+1,r[3]+1)}));
+  g.globalCompositeOperation='source-over';g.strokeStyle='#e8a33d';g.lineWidth=1.5;g.beginPath();
+  munis.forEach(m=>m.cells.forEach(k=>{const[i,j]=k.split('_').map(Number),r=rect(k);
+    if(!m.cellSet.has((i+1)+'_'+j)){g.moveTo(r[0],r[1]);g.lineTo(r[0]+r[2],r[1])}
+    if(!m.cellSet.has((i-1)+'_'+j)){g.moveTo(r[0],r[1]+r[3]);g.lineTo(r[0]+r[2],r[1]+r[3])}
+    if(!m.cellSet.has(i+'_'+(j-1))){g.moveTo(r[0],r[1]);g.lineTo(r[0],r[1]+r[3])}
+    if(!m.cellSet.has(i+'_'+(j+1))){g.moveTo(r[0]+r[2],r[1]);g.lineTo(r[0]+r[2],r[1]+r[3])}}));
+  g.stroke()}
+function renderDl(){
+  const l=$('#dlList');if(!l)return;
+  l.innerHTML=munis.length?munis.map((m,i)=>'<div class="mrow"><div><input type="text" data-i="'+i+'" value="'+esc(m.name)+'" aria-label="Nombre del municipio"><small>'+m.n.toLocaleString('es-ES')+' parcelas · descargado '+esc(m.date)+'</small></div><button data-v="'+i+'">Ver</button><button data-d="'+i+'">Borrar</button></div>').join('')
+    :'<p class="hint">Aún no hay ningún municipio descargado.</p>';
+  l.querySelectorAll('input[data-i]').forEach(x=>x.onchange=async()=>{const m=munis[+x.dataset.i];m.name=x.value.trim()||m.name;await IDB.put(stripMuni(m))});
+  l.querySelectorAll('[data-v]').forEach(x=>x.onclick=()=>{const m=munis[+x.dataset.v];closeDl();map.fitBounds([[m.bbox[0],m.bbox[1]],[m.bbox[2],m.bbox[3]]])});
+  l.querySelectorAll('[data-d]').forEach(x=>x.onclick=async()=>{const m=munis[+x.dataset.d];await IDB.del(m.id);munis.splice(+x.dataset.d,1);renderDl();drawSpot();drawLocal();toast('Borrado: '+m.name)});
+  drawSpot()}
+const stripMuni=m=>({id:m.id,name:m.name,n:m.n,date:m.date,bbox:m.bbox,cells:m.cells,parcels:m.parcels});
+let dlHist=false;
+function openDl(){
+  $('#dlv').hidden=false;
+  try{history.pushState({dl:1},'');dlHist=true}catch(e){dlHist=false}
+  if(!dlMap){dlMap=L.map('dlmap',{zoomControl:false,attributionControl:false,minZoom:4}).setView([40,-3.7],5);
+    wmts('https://www.ign.es/wmts/ign-base','IGNBaseTodo',17).addTo(dlMap);dlMap.on('move zoom resize',drawSpot)}
+  setTimeout(()=>{dlMap.invalidateSize();drawSpot()},60);renderDl()}
+// cerrar: botones, tecla Esc y el gesto/botón de volver del navegador
+function hideDl(){$('#dlv').hidden=true;setTimeout(()=>map.invalidateSize(),50)}
+function closeDl(){if($('#dlv').hidden)return;hideDl();if(dlHist){dlHist=false;try{history.back()}catch(e){}}}
+window.addEventListener('popstate',()=>{if(!$('#dlv').hidden){dlHist=false;hideDl()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDl()});
+$('#dlOpen').onclick=openDl;$('#dlClose').onclick=closeDl;$('#dlClose2').onclick=closeDl;
+$('#dlFile').onchange=async e=>{
+  const files=[...e.target.files];e.target.value='';const pr=$('#dlProg');
+  for(const f of files){
+    try{pr.textContent='Leyendo '+f.name+'…';
+      let gml='',meta='',id=(f.name.match(/(\d{5})/)||[])[1]||f.name;
+      if(/\.zip$/i.test(f.name)){
+        if(!window.JSZip)throw new Error('no se ha podido cargar el lector de zip (¿sin conexión?)');
+        const z=await JSZip.loadAsync(f);
+        for(const n of Object.keys(z.files)){
+          if(/cadastralparcel\.gml$/i.test(n)||(!gml&&/\.gml$/i.test(n))){gml=await z.files[n].async('string');id=(n.match(/(\d{5})/)||[])[1]||id}
+          else if(/\.xml$/i.test(n))meta=await z.files[n].async('string')}}
+      else gml=await f.text();
+      if(!/CadastralParcel/.test(gml))throw new Error('no parece un archivo de parcelas catastrales');
+      const parcels=await parseGML(gml,(n,t)=>pr.textContent='Procesando '+f.name+': '+Math.round(n/t*100)+'%');
+      if(!parcels.length)throw new Error('no tiene parcelas');
+      let name=((meta.match(/<gmd:title>\s*<gco:CharacterString>([^<]+)</)||[])[1]||'').replace(/^.*?parcelas catastrales( de)?\s*/i,'').trim();
+      if(!name||/^\d+$/.test(name))name='Municipio '+id;
+      const m=buildMuni(id,name,parcels);await IDB.put(m);
+      munis=munis.filter(x=>x.id!==m.id);munis.push(prepMuni(m));
+      pr.textContent='Añadido: '+name+' ('+parcels.length.toLocaleString('es-ES')+' parcelas). Puedes cambiarle el nombre abajo.';
+      renderDl();drawLocal();
+      dlMap&&dlMap.fitBounds([[m.bbox[0],m.bbox[1]],[m.bbox[2],m.bbox[3]]],{maxZoom:11})}
+    catch(err){pr.textContent='No he podido añadir '+f.name+': '+err.message}}};
 
 /* ---------- comprobar ruta ---------- */
 function samples(step){
@@ -329,18 +511,19 @@ function dot(s){
   const m=L.marker([s.lat,s.lng],{draggable:editing,icon:ckIcon(KIND[s.kind][0]),zIndexOffset:500});
   m.bindPopup(()=>card(s));
   m.on('dragend',async()=>{const ll=m.getLatLng();m.setIcon(ckIcon('#ffffff'));
-    try{Object.assign(s,CLEAN,await queryCat(ll.lat,ll.lng))}catch(e){Object.assign(s,CLEAN,{kind:'err'})}
+    try{Object.assign(s,CLEAN,await queryCat(ll.lat,ll.lng))}catch(e){Object.assign(s,CLEAN,{kind:'err'});if(e.message==='LIMITE')toast(LIMMSG,9000)}
     s.lat=ll.lat;s.lng=ll.lng;s.adj='mano';m.setIcon(ckIcon(KIND[s.kind][0]));summary();save();m.openPopup()});
   m.addTo(chkL)}
 // si el punto cae en parcela normal, prueba a los lados de la ruta dentro del margen
 async function nudge(s,tol){
+  // primero a media distancia por los dos lados; solo si no aparece nada, al margen completo
   let best=null;
   for(const d of [tol/2,-tol/2,tol,-tol]){
     const lat=s.lat+d*s.pn/111320,lng=s.lng+d*s.pe/(111320*Math.cos(s.lat*Math.PI/180));
-    let q;try{q=await queryCat(lat,lng)}catch(e){break}
+    const q=await queryCat(lat,lng);
     if(q.kind==='pub'||(q.kind==='none'&&!best))best={...CLEAN,...q,lat,lng,adj:Math.abs(d)};
-    if(q.kind==='pub')break;
-    await sleep(80)}
+    if(q.kind==='pub'||(best&&Math.abs(d)===tol/2&&d<0))break;
+    await sleep(300)}
   if(best)Object.assign(s,best)}
 function clearChecks(){if(checks.length){checks=[];chkL.clearLayers();$('#sum').innerHTML='';$('#prog').textContent='Ruta cambiada: vuelve a comprobarla.'}}
 function summary(){
@@ -360,11 +543,12 @@ $('#chk').onclick=async()=>{
   const S=samples(step),tol=+$('#tol').value;checks=[];chkL.clearLayers();running=true;$('#chk').textContent='Parar';
   for(let n=0;n<S.length&&running;n++){const s=S[n];
     try{Object.assign(s,await queryCat(s.lat,s.lng));if(s.kind==='priv'&&tol)await nudge(s,tol)}
-    catch(e){if(n===0||catBlocked){catBlocked=true;running=false;
+    catch(e){if(e.message==='LIMITE'){running=false;$('#prog').textContent=LIMMSG+' Lo ya comprobado se queda guardado: al repetir, no se vuelve a preguntar.';break}
+      if(n===0||catBlocked){catBlocked=true;running=false;
       $('#prog').innerHTML='Este navegador no deja consultar el Catastro automáticamente. La capa sí funciona: acércate al máximo y lee el número de parcela (9000 o más = dominio público), o usa «Consultar parcela».';break}
       s.kind='err'}
-    checks.push(s);dot(s);$('#prog').textContent='Comprobando '+(n+1)+' de '+S.length+'…';summary();await sleep(120)}
-  if(checks.length&&!catBlocked)$('#prog').textContent=(running?'Hecho: ':'Parado: ')+checks.length+' puntos comprobados (cada '+step+' m).';
+    checks.push(s);dot(s);$('#prog').textContent='Comprobando '+(n+1)+' de '+S.length+'…';summary();await sleep(350)}
+  if(checks.length&&!catBlocked&&!/límite/.test($('#prog').textContent))$('#prog').textContent=(running?'Hecho: ':'Parado: ')+checks.length+' puntos comprobados (cada '+step+' m).';
   running=false;$('#chk').textContent='Comprobar ruta';checks.step=step;save()};
 
 const KC={pub:'p',none:'n',priv:'x',err:'e'},CK={p:'pub',n:'none',x:'priv',e:'err'};
@@ -406,16 +590,21 @@ $('#imp').onchange=async e=>{const f=e.target.files[0];if(!f)return;
 
 function enc(a){let o='',pl=0,pg=0;for(const[la,lg]of a){const A=Math.round(la*1e5),G=Math.round(lg*1e5);o+=e1(A-pl)+e1(G-pg);pl=A;pg=G}return o}
 function e1(v){v=v<0?~(v<<1):v<<1;let s='';while(v>=0x20){s+=String.fromCharCode((0x20|(v&0x1f))+63);v>>=5}return s+String.fromCharCode(v+63)}
-function dec(s){let i=0,la=0,lg=0;const r=[];while(i<s.length){for(const k of[0,1]){let b,sh=0,res=0;do{b=s.charCodeAt(i++)-63;res|=(b&0x1f)<<sh;sh+=5}while(b>=0x20);const d=res&1?~(res>>1):res>>1;if(k)lg+=d;else la+=d}r.push([la/1e5,lg/1e5])}return r}
+function dec(s,f=1e5){let i=0,la=0,lg=0;const r=[];while(i<s.length){for(const k of[0,1]){let b,sh=0,res=0;do{b=s.charCodeAt(i++)-63;res|=(b&0x1f)<<sh;sh+=5}while(b>=0x20);const d=res&1?~(res>>1):res>>1;if(k)lg+=d;else la+=d}r.push([la/f,lg/f])}return r}
 
 $('#share').onclick=async()=>{if(pts.length<2)return toast('No hay ruta que enviar');
-  let sp=pts,simp=false;if(sp.length>1500){sp=simplify(sp,6);simp=true}
-  const pc=simp?null:packChecks();
-  const u=location.href.split('#')[0]+'#r='+encodeURIComponent(enc(sp))+'&n='+encodeURIComponent($('#name').value.trim())+(pc?'&c='+pc.step+'.'+pc.s:'')+(off.e||off.n?'&o='+off.e+','+off.n:'');
+  // simplifica la línea hasta que el enlace sea corto (los colores de la comprobación se mantienen)
+  let sp=pts,code=enc(sp);
+  for(const tol of [1,2,4,8,15,30]){if(code.length<=5000)break;sp=simplify(pts,tol);code=enc(sp)}
+  const pc=packChecks();
+  // abierta desde el disco: el enlace apunta a la versión publicada en GitHub
+  const base=location.protocol==='file:'?'https://psl-apps.github.io/rutas/':location.href.split('#')[0];
+  const u=base+'#r='+encodeURIComponent(code)+'&n='+encodeURIComponent($('#name').value.trim())+(pc?'&c='+pc.step+'.'+pc.s:'')+(off.e||off.n?'&o='+off.e+','+off.n:'');
   const t=$('#link');t.hidden=false;t.value=u;t.select();
-  if(location.protocol==='file:')toast('Ojo: el enlace solo funciona si la app está subida a internet (mira las instrucciones).',6000);
-  if(navigator.share){try{await navigator.share({title:'Ruta: '+($('#name').value||'sin nombre'),url:u});return}catch(e){}}
-  try{await navigator.clipboard.writeText(u);toast('Enlace copiado')}catch(e){toast('Copia el enlace del recuadro')}};
+  // compartir del sistema solo en móvil: en Windows cuelga la pestaña con enlaces largos
+  if(navigator.share&&matchMedia('(pointer:coarse)').matches){try{await navigator.share({title:'Ruta: '+($('#name').value||'sin nombre'),url:u});return}catch(e){}}
+  const fileNote=location.protocol==='file:'?' Va con la dirección de GitHub (psl-apps.github.io/rutas).':'';
+  try{await navigator.clipboard.writeText(u);toast('Enlace copiado.'+fileNote,7000)}catch(e){toast('Copia el enlace del recuadro.'+fileNote,7000)}};
 
 /* ---------- modo coche ---------- */
 let watch=null,me=null,accC=null,follow=true,wake=null,lastPos=null;
@@ -459,6 +648,7 @@ if(hm){try{pts=dec(decodeURIComponent(hm[1]));$('#name').value=decodeURIComponen
 else{const c=LS.get('pp.cur',null);if(c&&c.pts){pts=c.pts;$('#name').value=c.name||'';if(c.off)setOff(c.off,true);draw();unpackChecks(c.checks)}}
 applyOff();
 setMode('draw');
+loadMunis();
 }
 </script>
 </body></html>
