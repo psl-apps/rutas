@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="es"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#1d1f1a">
+<title>Pistas públicas</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#1d1f1a;--pan:#262923;--line:#3a3e35;--ink:#f1efe6;--mut:#a9a89c;--acc:#e8a33d;--ok:#3fbf5f;--warn:#e6c02e;--bad:#e5484d}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+#app{display:flex;height:100%}
+#side{width:350px;flex:none;background:var(--pan);overflow:auto;padding:16px 16px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px}
+#map{flex:1;background:#111}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+h1{font-size:24px;line-height:1.05;margin:0;color:var(--acc)}
+h2{font-size:15px;margin:0 0 8px}
+section{border-top:1px solid var(--line);padding-top:12px}
+p{margin:6px 0}.hint{color:var(--mut);font-size:13px}
+button,.btn{font:inherit;font-size:14px;color:var(--ink);background:#33372f;border:1px solid var(--line);border-radius:8px;padding:9px 12px;min-height:40px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+button:hover,.btn:hover{background:#3d4238}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.pri{background:var(--acc);color:#1d1f1a;border-color:var(--acc);font-weight:600}.pri:hover{background:#f0b456}
+.big{min-height:52px;font-size:17px;width:100%}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#1d1f1a;padding:4px;border-radius:10px}
+.seg button{border:0;background:transparent}.seg button.on{background:var(--acc);color:#1d1f1a;font-weight:600}
+input[type=text],select,textarea{font:inherit;font-size:16px;width:100%;background:#1d1f1a;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
+input[type=range]{width:100%;accent-color:var(--acc)}
+textarea{height:70px;font-size:12px}
+.stats{display:flex;gap:16px;font-size:13px;color:var(--mut)}.stats b{display:block;font-size:20px;color:var(--ink)}
+.leg{list-style:none;padding:0;margin:8px 0 0;font-size:13px;color:var(--mut)}.leg li{display:flex;gap:8px;align-items:flex-start;margin:4px 0}
+.leg i,.sw{flex:none;width:12px;height:12px;border-radius:50%;margin-top:3px;display:inline-block}
+.g{background:var(--ok)}.y{background:var(--warn)}.r{background:var(--bad)}.e{background:#888}
+.bar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:#1d1f1a;margin:8px 0 4px}.bar span{display:block;height:100%}
+#prog{font-size:13px;color:var(--mut)}
+.v{background:#fff;border:3px solid var(--acc);border-radius:50%}.v0{border-color:var(--ok)}.vN{border-color:var(--bad)}
+.me{background:none;border:0}.me svg{transition:transform .3s}
+.leaflet-popup-content{font:14px/1.4 system-ui,sans-serif;margin:12px 14px}
+.badge{display:inline-block;padding:2px 8px;border-radius:6px;font-weight:600;color:#111;margin-bottom:4px}
+#hud{display:none;position:fixed;left:10px;right:10px;top:calc(10px + env(safe-area-inset-top));z-index:1000;background:rgba(29,31,26,.92);border-radius:14px;padding:12px 14px;box-shadow:0 4px 18px rgba(0,0,0,.4)}
+#hudMain{font-size:26px;font-weight:700;line-height:1.1}#hudSub{font-size:15px;color:var(--mut);margin-top:4px}
+#hud.off{background:rgba(160,30,34,.95)}#hud.off #hudSub{color:#fff}
+#navBtns{display:none;position:fixed;right:12px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:1000;flex-direction:column;gap:10px}
+#navBtns button{min-height:56px;min-width:110px;font-size:17px;border-radius:14px;box-shadow:0 3px 12px rgba(0,0,0,.4)}
+body.nav #side{display:none}body.nav #hud{display:block}body.nav #navBtns{display:flex}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:10px;z-index:2000;font-size:14px;max-width:90vw;display:none}
+@media(max-width:760px){#app{flex-direction:column-reverse}#side{width:auto;max-height:48%}#side.mini{max-height:64px;overflow:hidden}}
+@media(min-width:761px){#mini{display:none}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<div id="app">
+<aside id="side">
+  <header><h1>Pistas públicas</h1><button id="mini">Ocultar</button></header>
+  <p class="hint">Foto aérea del PNOA con el Catastro encima, para comprobar por dónde pasa tu ruta todoterreno.</p>
+
+  <section>
+    <div class="seg"><button id="mDraw" class="on">Dibujar ruta</button><button id="mInfo">Consultar parcela</button></div>
+    <p class="hint" id="hint"></p>
+    <div class="row"><button id="undo">Deshacer</button><button id="rev">Invertir</button><button id="fit">Ver entera</button><button id="clr">Borrar</button></div>
+    <div class="stats" id="stats"></div>
+  </section>
+
+  <section>
+    <h2>Comprobar con el Catastro</h2>
+    <div class="row"><span class="hint">Un punto cada</span><select id="step" style="width:auto"><option>50</option><option selected>100</option><option>200</option><option>500</option></select><span class="hint">m</span></div>
+    <p><button id="chk" class="pri" style="width:100%">Comprobar ruta</button></p>
+    <div id="prog"></div><div id="sum"></div>
+    <ul class="leg">
+      <li><i class="g"></i>Dominio público (parcela 9000 o más): caminos, pero también ríos y ramblas</li>
+      <li><i class="y"></i>Fuera de parcela: suele ser camino o vía pública</li>
+      <li><i class="r"></i>Dentro de una parcela normal: probablemente privado</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Capa del Catastro</h2>
+    <label class="row"><input type="checkbox" id="catOn" checked> Mostrar linderos</label>
+    <label class="hint">Opacidad<input type="range" id="op" min="0.2" max="1" step="0.05" value="0.8"></label>
+    <p class="hint">Se ve desde zoom 13. Muy de cerca sale el número de cada parcela.</p>
+  </section>
+
+  <section>
+    <h2>Mis rutas</h2>
+    <input type="text" id="name" placeholder="Nombre de la ruta">
+    <div class="row" style="margin-top:6px"><button id="save">Guardar</button><button id="exp">Exportar GPX</button><label class="btn">Importar GPX<input type="file" id="imp" accept=".gpx,application/gpx+xml,text/xml" hidden></label></div>
+    <select id="list" style="margin-top:8px"></select>
+    <div class="row" style="margin-top:6px"><button id="load">Abrir</button><button id="del">Borrar guardada</button></div>
+  </section>
+
+  <section>
+    <h2>Pasar al móvil</h2>
+    <button id="share" style="width:100%">Crear enlace de la ruta</button>
+    <textarea id="link" readonly hidden></textarea>
+    <p class="hint">Mándatelo por WhatsApp o correo y ábrelo en el móvil: la ruta y los colores de la comprobación viajan dentro del enlace.</p>
+  </section>
+
+  <button id="nav" class="pri big">Modo coche (GPS)</button>
+  <p class="hint">El Catastro es un registro fiscal: no prueba que un camino sea público. Y aunque lo sea, puede estar prohibido circular a motor (parques naturales, normas autonómicas o municipales).</p>
+</aside>
+<div id="map"></div>
+</div>
+<div id="hud"><div id="hudMain">Buscando GPS…</div><div id="hudSub"></div></div>
+<div id="navBtns"><button id="ctr" class="pri">Centrar</button><button id="exit">Salir</button></div>
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const LS={get(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=m=>m<1000?Math.round(m)+' m':(m/1000).toFixed(1).replace('.',',')+' km';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let tt;function toast(t,ms=3500){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(tt);tt=setTimeout(()=>e.style.display='none',ms)}
+
+/* ---------- mapa y capas ---------- */
+const view=LS.get('pp.view',{c:[40.2,-3.7],z:6});
+const map=L.map('map',{zoomControl:true,tap:true}).setView(view.c,view.z);
+map.on('moveend',()=>LS.set('pp.view',{c:[map.getCenter().lat,map.getCenter().lng],z:map.getZoom()}));
+const wmts=(url,layer,nz)=>L.tileLayer(url+'?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER='+layer+'&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',{maxZoom:20,maxNativeZoom:nz,attribution:'© IGN · PNOA'});
+const bases={
+  'Satélite (PNOA)':wmts('https://www.ign.es/wmts/pnoa-ma','OI.OrthoimageCoverage',19),
+  'Topográfico (IGN)':wmts('https://www.ign.es/wmts/mapa-raster','MTN',17),
+  'Mapa base (IGN)':wmts('https://www.ign.es/wmts/ign-base','IGNBaseTodo',17)
+};
+const baseName=LS.get('pp.base','Satélite (PNOA)');
+(bases[baseName]||bases['Satélite (PNOA)']).addTo(map);
+map.on('baselayerchange',e=>LS.set('pp.base',e.name));
+const cat=L.tileLayer.wms('https://ovc.catastro.meh.es/Cartografia/WMS/ServidorWMS.aspx',{layers:'Catastro',format:'image/png',transparent:true,version:'1.1.1',minZoom:13,maxZoom:20,opacity:.8,attribution:'© D.G. del Catastro'}).addTo(map);
+L.control.layers(bases,{'Catastro':cat},{position:'topright'}).addTo(map);
+$('#catOn').onchange=e=>e.target.checked?cat.addTo(map):map.removeLayer(cat);
+map.on('overlayadd overlayremove',()=>$('#catOn').checked=map.hasLayer(cat));
+$('#op').oninput=e=>cat.setOpacity(+e.target.value);
+
+/* ---------- estado de la ruta ---------- */
+let pts=[],checks=[],undoStack=[],mode='draw',editing=true;
+const line=L.polyline([],{color:'#e8a33d',weight:5,opacity:.95}).addTo(map);
+const vtx=L.layerGroup().addTo(map), chkL=L.layerGroup().addTo(map);
+const snap=()=>{undoStack.push(JSON.stringify(pts));if(undoStack.length>100)undoStack.shift()};
+const P=ll=>L.CRS.EPSG3857.project(L.latLng(ll));
+let cum=[0];
+function calc(){cum=[0];for(let i=1;i<pts.length;i++)cum.push(cum[i-1]+L.latLng(pts[i-1]).distanceTo(pts[i]))}
+const total=()=>cum[cum.length-1]||0;
+function near(ll){
+  if(pts.length<2)return null;
+  const p=P(ll),k=Math.cos(ll[0]*Math.PI/180);let b={d:1e12,i:0,t:0};
+  for(let i=0;i<pts.length-1;i++){const a=P(pts[i]),c=P(pts[i+1]),dx=c.x-a.x,dy=c.y-a.y,l2=dx*dx+dy*dy;
+    let t=l2?((p.x-a.x)*dx+(p.y-a.y)*dy)/l2:0;t=Math.max(0,Math.min(1,t));
+    const d=Math.hypot(p.x-(a.x+t*dx),p.y-(a.y+t*dy))*k;if(d<b.d)b={d,i,t}}
+  b.at=cum[b.i]+(cum[b.i+1]-cum[b.i])*b.t;return b}
+
+function draw(){
+  calc();line.setLatLngs(pts);vtx.clearLayers();
+  const many=pts.length>300;
+  if(editing&&!many)pts.forEach((p,i)=>{
+    const m=L.marker(p,{draggable:true,autoPan:true,icon:L.divIcon({className:'v'+(i===0?' v0':i===pts.length-1?' vN':''),iconSize:[16,16]})});
+    m.on('dragstart',snap);
+    m.on('drag',e=>{pts[i]=[e.latlng.lat,e.latlng.lng];line.setLatLngs(pts)});
+    m.on('dragend',()=>{clearChecks();draw();save()});
+    const rm=e=>{L.DomEvent.stop(e);snap();pts.splice(i,1);clearChecks();draw();save()};
+    m.on('contextmenu',rm);m.on('dblclick',rm);
+    vtx.addLayer(m)});
+  $('#hint').textContent=mode==='info'?'Toca cualquier punto del mapa para ver qué parcela es.':
+    many?'Ruta con muchos puntos (importada): se puede revisar y comprobar, pero los puntos no se muestran para editarlos.':
+    'Toca el mapa para añadir puntos. Arrastra un punto para moverlo; doble toque o clic derecho para quitarlo. Toca la línea para meter un punto en medio.';
+  $('#stats').innerHTML='<div><b>'+fmt(total())+'</b>distancia</div><div><b>'+pts.length+'</b>puntos</div>';
+}
+function save(){LS.set('pp.cur',{pts,checks:packChecks(),name:$('#name').value})}
+
+map.on('click',e=>{
+  if(mode==='info')return info(e.latlng);
+  snap();pts.push([e.latlng.lat,e.latlng.lng]);clearChecks();draw();save()});
+line.on('click',e=>{
+  L.DomEvent.stopPropagation(e);
+  if(mode==='info')return info(e.latlng);
+  if(pts.length<2||!editing||pts.length>300)return;
+  const n=near([e.latlng.lat,e.latlng.lng]);snap();pts.splice(n.i+1,0,[e.latlng.lat,e.latlng.lng]);clearChecks();draw();save()});
+
+function setMode(m){mode=m;$('#mDraw').classList.toggle('on',m==='draw');$('#mInfo').classList.toggle('on',m==='info');
+  m==='draw'?map.doubleClickZoom.disable():map.doubleClickZoom.enable();draw()}
+$('#mDraw').onclick=()=>setMode('draw');$('#mInfo').onclick=()=>setMode('info');
+$('#undo').onclick=()=>{if(!undoStack.length)return toast('Nada que deshacer');pts=JSON.parse(undoStack.pop());clearChecks();draw();save()};
+$('#rev').onclick=()=>{snap();pts.reverse();checks=[];chkL.clearLayers();draw();save()};
+$('#clr').onclick=()=>{if(!pts.length)return;snap();pts=[];clearChecks();draw();save();toast('Ruta borrada. Pulsa Deshacer si te has equivocado.')};
+$('#fit').onclick=fit;
+function fit(){if(pts.length>1)map.fitBounds(line.getBounds(),{padding:[30,30]});else if(pts.length)map.setView(pts[0],16)}
+
+/* ---------- Catastro ---------- */
+const CAT='https://ovc.catastro.meh.es/OVCServWeb/OVCWcfCallejero/COVCCoordenadas.svc/json/Consulta_RCCOOR?SRS=EPSG:4326';
+const XML=ll=>'https://ovc.catastro.meh.es/ovcservweb/OVCSWLocalizacionRC/OVCCoordenadas.asmx/Consulta_RCCOOR?SRS=EPSG:4326&Coordenada_X='+ll.lng.toFixed(6)+'&Coordenada_Y='+ll.lat.toFixed(6);
+const grab=(t,n)=>{const m=t.match(new RegExp('"'+n+'"\\s*:\\s*"([^"]*)"'))||t.match(new RegExp('<'+n+'>([^<]*)</'+n+'>'));return m?m[1].trim():''};
+let catBlocked=false;
+const VISOR='https://www1.sedecatastro.gob.es/Cartografia/mapa.aspx';
+const parse=t=>({pc1:grab(t,'pc1'),pc2:grab(t,'pc2'),ldt:grab(t,'ldt'),des:grab(t,'des')});
+async function queryCat(lat,lng){
+  const x=lng.toFixed(6),y=lat.toFixed(6);
+  // servicio JSON (parámetros CoorX/CoorY) y, si no da parcela, el servicio XML clásico
+  let d=parse(await (await fetch(CAT+'&CoorX='+x+'&CoorY='+y+'&Coordenada_X='+x+'&Coordenada_Y='+y)).text());
+  if(!d.pc1){try{const d2=parse(await (await fetch(XML({lat,lng}))).text());if(d2.pc1||d2.des)d=d2}catch(e){}}
+  if(!d.pc1){
+    if(!d.des)return{kind:'err',des:'Respuesta del Catastro no reconocida'};
+    return{kind:/ninguna|no hay|no existe|no se (ha )?encontr|sin parcela/i.test(d.des)?'none':'err',des:d.des};
+  }
+  const parc=(d.ldt.match(/Parcela\s+(\d+)/i)||[])[1];
+  return{kind:parc&&+parc>=9000?'pub':'priv',...d,parc};
+}
+const KIND={pub:['#3fbf5f','Dominio público','Parcela 9000 o más: camino público, aunque también puede ser río o rambla.'],
+  none:['#e6c02e','Fuera de parcela','No cae en ninguna parcela: suele ser camino o vía pública, pero revísalo en la foto.'],
+  priv:['#e5484d','Parcela normal','Probablemente privada (o patrimonial). No circules sin permiso.'],
+  err:['#888888','Sin dato','El Catastro devolvió un error en este punto.']};
+function card(r){const k=KIND[r.kind];
+  return '<span class="badge" style="background:'+k[0]+'">'+k[1]+'</span><br>'+k[2]+
+  (r.ldt?'<br><b>'+esc(r.ldt)+'</b>':'')+
+  (r.des&&!r.pc1?'<br><span style="color:#666">El Catastro dice: '+esc(r.des)+'</span>':'')+
+  (r.pc1?'<br>Ref. catastral: '+esc(r.pc1+r.pc2)+'<br><a target="_blank" rel="noopener" href="https://www1.sedecatastro.gob.es/CYCBienInmueble/OVCListaBienes.aspx?rc1='+encodeURIComponent(r.pc1)+'&rc2='+encodeURIComponent(r.pc2)+'">Ver ficha en la Sede del Catastro</a>':
+   '<br><a target="_blank" rel="noopener" href="'+VISOR+'">Abrir el visor oficial del Catastro</a>')}
+async function info(ll){
+  const pop=L.popup().setLatLng(ll).setContent('Consultando el Catastro…').openOn(map);
+  try{const r=await queryCat(ll.lat,ll.lng);pop.setContent(card(r))}
+  catch(e){pop.setContent('Tu navegador no deja consultar el Catastro desde aquí.<br><a target="_blank" rel="noopener" href="'+VISOR+'">Abrir el visor oficial del Catastro</a><br><span style="color:#666">Truco: con el zoom al máximo se lee el número de parcela en el mapa. 9000 o más = dominio público.</span>')}
+}
+
+/* ---------- comprobar ruta ---------- */
+function samples(step){
+  const out=[];let next=0;
+  for(let i=0;i<pts.length-1;i++){const a=pts[i],b=pts[i+1],s=cum[i+1]-cum[i];
+    while(next<=cum[i+1]){const t=s?(next-cum[i])/s:0;out.push({lat:a[0]+(b[0]-a[0])*t,lng:a[1]+(b[1]-a[1])*t,at:next});next+=step}}
+  if(pts.length>1){const z=pts[pts.length-1];out.push({lat:z[0],lng:z[1],at:total()})}
+  return out}
+function dot(s){const k=KIND[s.kind];
+  L.circleMarker([s.lat,s.lng],{radius:6,color:'#111',weight:1.5,fillColor:k[0],fillOpacity:1}).bindPopup(()=>card(s)).addTo(chkL)}
+function clearChecks(){if(checks.length){checks=[];chkL.clearLayers();$('#sum').innerHTML='';$('#prog').textContent='Ruta cambiada: vuelve a comprobarla.'}}
+function summary(){
+  if(!checks.length){$('#sum').innerHTML='';return}
+  const c={pub:0,none:0,priv:0,err:0};checks.forEach(s=>c[s.kind]++);const n=checks.length;
+  $('#sum').innerHTML='<div class="bar">'+['pub','none','priv','err'].map(k=>'<span style="width:'+(c[k]/n*100)+'%;background:'+KIND[k][0]+'"></span>').join('')+'</div>'+
+   '<div class="hint">'+['pub','none','priv','err'].filter(k=>c[k]).map(k=>'<span class="sw" style="background:'+KIND[k][0]+'"></span> '+KIND[k][1]+': '+Math.round(c[k]/n*100)+'%').join(' · ')+'</div>'+
+   (c.priv?'<p class="hint">Toca los puntos rojos para ver la parcela. Si caen justo al borde de un camino, puede ser que la línea vaya unos metros desviada: ajústala sobre la foto.</p>':'');
+}
+let running=false;
+$('#chk').onclick=async()=>{
+  if(running){running=false;return}
+  if(pts.length<2)return toast('Primero dibuja o importa una ruta');
+  let step=+$('#step').value;if(total()/step>800){step=Math.ceil(total()/800);toast('Ruta larga: compruebo un punto cada '+step+' m')}
+  const S=samples(step);checks=[];chkL.clearLayers();running=true;$('#chk').textContent='Parar';
+  for(let n=0;n<S.length&&running;n++){const s=S[n];
+    try{Object.assign(s,await queryCat(s.lat,s.lng))}
+    catch(e){if(n===0||catBlocked){catBlocked=true;running=false;
+      $('#prog').innerHTML='Este navegador no deja consultar el Catastro automáticamente. La capa sí funciona: acércate al máximo y lee el número de parcela (9000 o más = dominio público), o usa «Consultar parcela».';break}
+      s.kind='err'}
+    checks.push(s);dot(s);$('#prog').textContent='Comprobando '+(n+1)+' de '+S.length+'…';summary();await sleep(120)}
+  if(checks.length&&!catBlocked)$('#prog').textContent=(running?'Hecho: ':'Parado: ')+checks.length+' puntos comprobados (cada '+step+' m).';
+  running=false;$('#chk').textContent='Comprobar ruta';checks.step=step;save()};
+
+const KC={pub:'p',none:'n',priv:'x',err:'e'},CK={p:'pub',n:'none',x:'priv',e:'err'};
+function packChecks(){return checks.length?{step:checks.step||+$('#step').value,s:checks.map(c=>KC[c.kind]).join('')}:null}
+function unpackChecks(pc){checks=[];chkL.clearLayers();if(!pc||!pc.s||pts.length<2)return;
+  const S=samples(pc.step);S.slice(0,pc.s.length).forEach((s,i)=>{s.kind=CK[pc.s[i]]||'err';checks.push(s);dot(s)});checks.step=pc.step;summary()}
+
+/* ---------- guardar, GPX, enlace ---------- */
+function refreshList(){const R=LS.get('pp.routes',{}),k=Object.keys(R).sort();
+  $('#list').innerHTML=k.length?k.map(n=>'<option>'+esc(n)+'</option>').join(''):'<option value="">(sin rutas guardadas)</option>'}
+$('#save').onclick=()=>{if(pts.length<2)return toast('No hay ruta que guardar');
+  const n=$('#name').value.trim()||('Ruta '+new Date().toLocaleDateString('es-ES'));$('#name').value=n;
+  const R=LS.get('pp.routes',{});R[n]={pts,checks:packChecks()};LS.set('pp.routes',R);refreshList();$('#list').value=n;save();toast('Guardada: '+n)};
+$('#load').onclick=()=>{const n=$('#list').value,r=LS.get('pp.routes',{})[n];if(!r)return;
+  snap();pts=r.pts;$('#name').value=n;draw();unpackChecks(r.checks);fit();save()};
+$('#del').onclick=()=>{const n=$('#list').value,R=LS.get('pp.routes',{});if(!R[n])return;delete R[n];LS.set('pp.routes',R);refreshList();toast('Borrada: '+n)};
+$('#name').oninput=save;
+
+$('#exp').onclick=()=>{if(pts.length<2)return toast('No hay ruta que exportar');
+  const n=$('#name').value.trim()||'Ruta';
+  const x='<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Pistas publicas" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>'+esc(n)+'</name><trkseg>\n'+
+    pts.map(p=>'<trkpt lat="'+p[0].toFixed(6)+'" lon="'+p[1].toFixed(6)+'"/>').join('\n')+'\n</trkseg></trk>\n</gpx>';
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([x],{type:'application/gpx+xml'}));
+  a.download=n.replace(/[^\p{L}\p{N} _-]/gu,'').trim()+'.gpx';document.body.appendChild(a);a.click();a.remove()};
+
+function simplify(a,tol){if(a.length<3)return a;const k=Math.cos(a[0][0]*Math.PI/180);
+  const pp=a.map((x,i)=>{const p=P(x),q=L.point(p.x*k,p.y*k);q._i=i;return q});
+  const s=L.LineUtil.simplify(pp,tol);return s.every(q=>q._i!==undefined)?s.map(q=>a[q._i]):a}
+$('#imp').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+  try{const d=new DOMParser().parseFromString(await f.text(),'application/xml');
+    let nodes=[...d.getElementsByTagName('trkpt')];if(!nodes.length)nodes=[...d.getElementsByTagName('rtept')];if(!nodes.length)nodes=[...d.getElementsByTagName('wpt')];
+    let a=nodes.map(n=>[+n.getAttribute('lat'),+n.getAttribute('lon')]).filter(p=>isFinite(p[0])&&isFinite(p[1]));
+    if(a.length<2)throw 0;const before=a.length;if(a.length>200)a=simplify(a,3);
+    snap();pts=a;checks=[];chkL.clearLayers();$('#sum').innerHTML='';
+    const nm=d.getElementsByTagName('name')[0];$('#name').value=nm?nm.textContent.trim():f.name.replace(/\.gpx$/i,'');
+    draw();fit();save();toast('Importada: '+before+' puntos'+(a.length<before?' (simplificada a '+a.length+')':''))}
+  catch(_){toast('No he podido leer ese GPX')}
+  e.target.value=''};
+
+function enc(a){let o='',pl=0,pg=0;for(const[la,lg]of a){const A=Math.round(la*1e5),G=Math.round(lg*1e5);o+=e1(A-pl)+e1(G-pg);pl=A;pg=G}return o}
+function e1(v){v=v<0?~(v<<1):v<<1;let s='';while(v>=0x20){s+=String.fromCharCode((0x20|(v&0x1f))+63);v>>=5}return s+String.fromCharCode(v+63)}
+function dec(s){let i=0,la=0,lg=0;const r=[];while(i<s.length){for(const k of[0,1]){let b,sh=0,res=0;do{b=s.charCodeAt(i++)-63;res|=(b&0x1f)<<sh;sh+=5}while(b>=0x20);const d=res&1?~(res>>1):res>>1;if(k)lg+=d;else la+=d}r.push([la/1e5,lg/1e5])}return r}
+
+$('#share').onclick=async()=>{if(pts.length<2)return toast('No hay ruta que enviar');
+  let sp=pts,simp=false;if(sp.length>1500){sp=simplify(sp,6);simp=true}
+  const pc=simp?null:packChecks();
+  const u=location.href.split('#')[0]+'#r='+encodeURIComponent(enc(sp))+'&n='+encodeURIComponent($('#name').value.trim())+(pc?'&c='+pc.step+'.'+pc.s:'');
+  const t=$('#link');t.hidden=false;t.value=u;t.select();
+  if(location.protocol==='file:')toast('Ojo: el enlace solo funciona si la app está subida a internet (mira las instrucciones).',6000);
+  if(navigator.share){try{await navigator.share({title:'Ruta: '+($('#name').value||'sin nombre'),url:u});return}catch(e){}}
+  try{await navigator.clipboard.writeText(u);toast('Enlace copiado')}catch(e){toast('Copia el enlace del recuadro')}};
+
+/* ---------- modo coche ---------- */
+let watch=null,me=null,accC=null,follow=true,wake=null,lastPos=null;
+const arrow='<svg viewBox="0 0 30 30" width="34" height="34"><path d="M15 2 L26 27 L15 20 L4 27Z" fill="#2b8cff" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/></svg>';
+async function lock(){try{if(navigator.wakeLock)wake=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&watch!==null)lock()});
+$('#nav').onclick=()=>{
+  document.body.classList.add('nav');editing=false;draw();setTimeout(()=>map.invalidateSize(),50);
+  if(!navigator.geolocation){$('#hudMain').textContent='Este navegador no da GPS';return}
+  if(!isSecureContext){$('#hudMain').textContent='GPS no disponible';$('#hudSub').textContent='El navegador solo da la posición si la app está en una dirección https (mira las instrucciones).'}
+  follow=true;lock();
+  watch=navigator.geolocation.watchPosition(onPos,err=>{$('#hudMain').textContent='Sin GPS';$('#hudSub').textContent=err.code===1?'Has denegado el permiso de ubicación. Actívalo en los ajustes del navegador.':err.message},{enableHighAccuracy:true,maximumAge:2000,timeout:30000})};
+$('#exit').onclick=()=>{document.body.classList.remove('nav');if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;
+  try{wake&&wake.release()}catch(e){}wake=null;editing=true;draw();setTimeout(()=>map.invalidateSize(),50)};
+$('#ctr').onclick=()=>{follow=true;if(lastPos)map.setView(lastPos,Math.max(map.getZoom(),16))};
+map.on('dragstart',()=>{if(watch!==null)follow=false});
+function onPos(p){
+  const ll=[p.coords.latitude,p.coords.longitude],a=p.coords.accuracy,h=p.coords.heading;lastPos=ll;
+  if(!me){me=L.marker(ll,{interactive:false,zIndexOffset:1000,icon:L.divIcon({className:'me',html:arrow,iconSize:[34,34]})}).addTo(map);
+    accC=L.circle(ll,{radius:a,color:'#2b8cff',weight:1,fillOpacity:.12,interactive:false}).addTo(map)}
+  else{me.setLatLng(ll);accC.setLatLng(ll).setRadius(a)}
+  const svg=me.getElement()&&me.getElement().querySelector('svg');if(svg&&typeof h==='number'&&!isNaN(h))svg.style.transform='rotate('+h+'deg)';
+  if(follow)map.setView(ll,Math.max(map.getZoom(),16),{animate:true});
+  const hud=$('#hud'),n=near(ll);
+  if(!n){hud.className='';$('#hudMain').textContent='Sin ruta cargada';$('#hudSub').textContent='GPS ±'+Math.round(a)+' m';return}
+  const off=n.d>Math.max(40,a*1.5);hud.className=off?'off':'';
+  $('#hudMain').textContent=off?'Fuera de ruta · '+fmt(n.d):'Quedan '+fmt(Math.max(0,total()-n.at));
+  let tramo='';
+  if(checks.length&&!off){let best=null,bd=1e12;for(const c of checks){const d=Math.abs(c.at-n.at);if(d<bd){bd=d;best=c}}
+    if(best&&bd<(checks.step||100))tramo=' · '+KIND[best.kind][1]}
+  $('#hudSub').textContent=(off?'Vuelve a la línea naranja':'En ruta')+tramo+' · GPS ±'+Math.round(a)+' m';
+}
+
+/* ---------- arranque ---------- */
+$('#mini').onclick=()=>{const s=$('#side');s.classList.toggle('mini');$('#mini').textContent=s.classList.contains('mini')?'Mostrar':'Ocultar';setTimeout(()=>map.invalidateSize(),50)};
+refreshList();
+const hm=location.hash.match(/r=([^&]+)(?:&n=([^&]*))?(?:&c=(\d+)\.([pnxe]+))?/);
+if(hm){try{pts=dec(decodeURIComponent(hm[1]));$('#name').value=decodeURIComponent(hm[2]||'');draw();
+    if(hm[3])unpackChecks({step:+hm[3],s:hm[4]});fit();save();toast('Ruta recibida. Pulsa Guardar para quedártela en este móvil.',6000)}catch(e){toast('El enlace de ruta no es válido')}
+  history.replaceState(null,'',location.pathname+location.search)}
+else{const c=LS.get('pp.cur',null);if(c&&c.pts){pts=c.pts;$('#name').value=c.name||'';draw();unpackChecks(c.checks)}}
+setMode('draw');
+}
+</script>
+</body></html>
